@@ -17,7 +17,7 @@ Resources:
     Properties:
       VpcId: !Ref cfnVPC
       CidrBlock: 10.0.1.0/24
-      AvailabilityZone: ap-northeast-1a
+      AvailabilityZone: !Select [0, !GetAZs '']
       MapPublicIpOnLaunch: true
       Tags:
         - Key: Name
@@ -28,7 +28,7 @@ Resources:
     Properties:
       VpcId: !Ref cfnVPC
       CidrBlock: 10.0.2.0/24
-      AvailabilityZone: ap-northeast-1c
+      AvailabilityZone: !Select [1, !GetAZs '']
       MapPublicIpOnLaunch: true
       Tags:
         - Key: Name
@@ -39,7 +39,7 @@ Resources:
     Properties:
       VpcId: !Ref cfnVPC
       CidrBlock: 10.0.11.0/24
-      AvailabilityZone: ap-northeast-1a
+      AvailabilityZone: !Select [0, !GetAZs '']
       Tags:
         - Key: Name
           Value: aws-study-subnet-private-1a
@@ -49,7 +49,7 @@ Resources:
     Properties:
       VpcId: !Ref cfnVPC
       CidrBlock: 10.0.12.0/24
-      AvailabilityZone: ap-northeast-1c
+      AvailabilityZone: !Select [1, !GetAZs '']
       Tags:
         - Key: Name
           Value: aws-study-subnet-private-1c
