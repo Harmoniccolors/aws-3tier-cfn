@@ -1,0 +1,77 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 02 - Security Groups (ELB, EC2, RDS)
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Default: aws-study-network
+    Description: Stack name of 01-network.yml
+
+Resources:
+  cfnElbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: AWS Study ELB
+      VpcId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: aws-study-securityGroup-elb
+
+  cfnSecurityGroupEC2:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: AWS Study EC2
+      VpcId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          SourceSecurityGroupId: !Ref cfnElbSecurityGroup
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: aws-study-securityGroup-ec2
+
+  cfnSecurityGroupRDS:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: AWS Study RDS
+      VpcId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 3306
+          ToPort: 3306
+          SourceSecurityGroupId: !Ref cfnSecurityGroupEC2
+      SecurityGroupEgress:
+        - IpProtocol: -1
+          CidrIp: 0.0.0.0/0
+      Tags:
+        - Key: Name
+          Value: aws-study-securityGroup-rds
+
+Outputs:
+  ElbSecurityGroupId:
+    Value: !Ref cfnElbSecurityGroup
+    Export:
+      Name: !Sub "${AWS::StackName}-ElbSecurityGroupId"
+  Ec2SecurityGroupId:
+    Value: !Ref cfnSecurityGroupEC2
+    Export:
+      Name: !Sub "${AWS::StackName}-Ec2SecurityGroupId"
+  RdsSecurityGroupId:
+    Value: !Ref cfnSecurityGroupRDS
+    Export:
+      Name: !Sub "${AWS::StackName}-RdsSecurityGroupId"

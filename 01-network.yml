@@ -1,0 +1,138 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 01 - Network Infrastructure (VPC, Subnets, IGW, RouteTable)
+
+Resources:
+  cfnVPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.0.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: aws-study-vpc
+
+  cfnSubnetAZ1a:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref cfnVPC
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: ap-northeast-1a
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: aws-study-subnet1a
+
+  cfnSubnetAZ1c:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref cfnVPC
+      CidrBlock: 10.0.2.0/24
+      AvailabilityZone: ap-northeast-1c
+      MapPublicIpOnLaunch: true
+      Tags:
+        - Key: Name
+          Value: aws-study-subnet1c
+
+  cfnSubnetPrivate1a:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref cfnVPC
+      CidrBlock: 10.0.11.0/24
+      AvailabilityZone: ap-northeast-1a
+      Tags:
+        - Key: Name
+          Value: aws-study-subnet-private-1a
+
+  cfnSubnetPrivate1c:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref cfnVPC
+      CidrBlock: 10.0.12.0/24
+      AvailabilityZone: ap-northeast-1c
+      Tags:
+        - Key: Name
+          Value: aws-study-subnet-private-1c
+
+  cfnInternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: aws-study-gw
+
+  cfnGatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref cfnVPC
+      InternetGatewayId: !Ref cfnInternetGateway
+
+  cfnRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref cfnVPC
+      Tags:
+        - Key: Name
+          Value: aws-study-route-public
+
+  cfnRouteInternet:
+    Type: AWS::EC2::Route
+    DependsOn: cfnGatewayAttachment
+    Properties:
+      RouteTableId: !Ref cfnRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref cfnInternetGateway
+
+  cfnRouteLocal1:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref cfnRouteTable
+      SubnetId: !Ref cfnSubnetAZ1a
+
+  cfnRouteLocal2:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref cfnRouteTable
+      SubnetId: !Ref cfnSubnetAZ1c
+
+  cfnPrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref cfnVPC
+      Tags:
+        - Key: Name
+          Value: aws-study-route-private
+
+  cfnRoutePrivate1a:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref cfnPrivateRouteTable
+      SubnetId: !Ref cfnSubnetPrivate1a
+
+  cfnRoutePrivate1c:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref cfnPrivateRouteTable
+      SubnetId: !Ref cfnSubnetPrivate1c
+
+Outputs:
+  VpcId:
+    Value: !Ref cfnVPC
+    Export:
+      Name: !Sub "${AWS::StackName}-VpcId"
+  PublicSubnet1aId:
+    Value: !Ref cfnSubnetAZ1a
+    Export:
+      Name: !Sub "${AWS::StackName}-PublicSubnet1aId"
+  PublicSubnet1cId:
+    Value: !Ref cfnSubnetAZ1c
+    Export:
+      Name: !Sub "${AWS::StackName}-PublicSubnet1cId"
+  PrivateSubnet1aId:
+    Value: !Ref cfnSubnetPrivate1a
+    Export:
+      Name: !Sub "${AWS::StackName}-PrivateSubnet1aId"
+  PrivateSubnet1cId:
+    Value: !Ref cfnSubnetPrivate1c
+    Export:
+      Name: !Sub "${AWS::StackName}-PrivateSubnet1cId"

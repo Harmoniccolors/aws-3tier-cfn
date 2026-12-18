@@ -1,0 +1,155 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 03 - Compute, Load Balancer & ALB Access Logs S3
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Default: aws-study-network
+  SecurityStackName:
+    Type: String
+    Default: aws-study-security
+
+Resources:
+  cfnALBLogBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "aws-study-alb-logs-${AWS::AccountId}-${AWS::Region}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOldLogsAfter30Days
+            Status: Enabled
+            ExpirationInDays: 30
+      Tags:
+        - Key: Name
+          Value: aws-study-alb-logs
+
+  cfnALBLogBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref cfnALBLogBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              # AWS公式のELBサービスアカウントID（ap-northeast-1）
+              AWS: arn:aws:iam::582318560864:root
+            Action: s3:PutObject
+            Resource: !Sub "${cfnALBLogBucket.Arn}/alb-logs/AWSLogs/${AWS::AccountId}/*"
+
+  # SSM Session Manager用 最小権限IAMロール（SSH廃止）
+  cfnEC2SSMRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  cfnEC2InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles:
+        - !Ref cfnEC2SSMRole
+
+  cfnEC2:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: '{{resolve:ssm:/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64}}'
+      InstanceType: t3.micro
+      SubnetId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-PublicSubnet1aId"
+      IamInstanceProfile: !Ref cfnEC2InstanceProfile
+      DisableApiTermination: false
+      InstanceInitiatedShutdownBehavior: stop
+      Monitoring: false
+      SecurityGroupIds:
+        - Fn::ImportValue: !Sub "${SecurityStackName}-Ec2SecurityGroupId"
+      Tags:
+        - Key: Name
+          Value: aws-study-ec2
+
+  cfnELB:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    DependsOn: cfnALBLogBucketPolicy
+    Properties:
+      Name: aws-study-elb
+      Scheme: internet-facing
+      Type: application
+      SecurityGroups:
+        - Fn::ImportValue: !Sub "${SecurityStackName}-ElbSecurityGroupId"
+      Subnets:
+        - Fn::ImportValue: !Sub "${NetworkStackName}-PublicSubnet1aId"
+        - Fn::ImportValue: !Sub "${NetworkStackName}-PublicSubnet1cId"
+      LoadBalancerAttributes:
+        - Key: access_logs.s3.enabled
+          Value: "true"
+        - Key: access_logs.s3.bucket
+          Value: !Ref cfnALBLogBucket
+        - Key: access_logs.s3.prefix
+          Value: alb-logs
+      Tags:
+        - Key: Name
+          Value: aws-study-elb
+
+  cfnELBTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: aws-study-elb-target-group
+      Port: 8080
+      Protocol: HTTP
+      VpcId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      HealthCheckTimeoutSeconds: 5
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /
+      HealthCheckPort: traffic-port
+      HealthCheckIntervalSeconds: 10
+      Matcher:
+        HttpCode: 200
+      Targets:
+        - Id: !Ref cfnEC2
+          Port: 8080
+      Tags:
+        - Key: Name
+          Value: aws-study-elb-target-group
+
+  cfnELBListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref cfnELB
+      DefaultActions:
+        - TargetGroupArn: !Ref cfnELBTargetGroup
+          Type: forward
+      Port: 80
+      Protocol: HTTP
+
+Outputs:
+  Ec2InstanceId:
+    Value: !Ref cfnEC2
+    Export:
+      Name: !Sub "${AWS::StackName}-Ec2InstanceId"
+  AlbFullName:
+    Value: !GetAtt cfnELB.LoadBalancerFullName
+    Export:
+      Name: !Sub "${AWS::StackName}-AlbFullName"
+  TargetGroupFullName:
+    Value: !GetAtt cfnELBTargetGroup.TargetGroupFullName
+    Export:
+      Name: !Sub "${AWS::StackName}-TargetGroupFullName"
+  AlbDnsName:
+    Value: !GetAtt cfnELB.DNSName
+    Export:
+      Name: !Sub "${AWS::StackName}-AlbDnsName"

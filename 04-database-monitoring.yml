@@ -1,0 +1,127 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 04 - RDS Database, CloudWatch Logs & Alarms
+
+Parameters:
+  NetworkStackName:
+    Type: String
+    Default: aws-study-network
+  SecurityStackName:
+    Type: String
+    Default: aws-study-security
+  ComputeStackName:
+    Type: String
+    Default: aws-study-compute
+  DBMasterUsername:
+    Type: String
+    Default: admin
+  DBMasterUserPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+    MaxLength: 41
+  AlertEmailAddress:
+    Type: String
+    Description: Email address for CloudWatch Alarm notifications
+
+Resources:
+  cfnDBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Created from CloudFormation
+      SubnetIds:
+        - Fn::ImportValue: !Sub "${NetworkStackName}-PrivateSubnet1aId"
+        - Fn::ImportValue: !Sub "${NetworkStackName}-PrivateSubnet1cId"
+      Tags:
+        - Key: Name
+          Value: aws-study-db-subnet-group
+
+  cfnRDS:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    Properties:
+      AllocatedStorage: 20
+      AllowMajorVersionUpgrade: false
+      AutoMinorVersionUpgrade: true
+      DBInstanceClass: db.t4g.micro
+      Port: 3306
+      StorageType: gp3
+      StorageEncrypted: true        # 追加：データ暗号化（コスト0円）
+      PubliclyAccessible: false     # 追加：外部公開不可を明示
+      BackupRetentionPeriod: 1
+      MasterUsername: !Ref DBMasterUsername
+      MasterUserPassword: !Ref DBMasterUserPassword
+      PreferredBackupWindow: 15:00-16:00
+      PreferredMaintenanceWindow: sun:18:00-sun:19:00
+      DBName: awsstudy
+      Engine: mysql
+      EngineVersion: "8.0"
+      LicenseModel: general-public-license
+      DBSubnetGroupName: !Ref cfnDBSubnetGroup
+      VPCSecurityGroups:
+        - Fn::ImportValue: !Sub "${SecurityStackName}-RdsSecurityGroupId"
+      Tags:
+        - Key: Name
+          Value: aws-study-rds
+  cfnAppLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/ec2/aws-study-app
+      RetentionInDays: 14
+
+  cfnAlertSNSTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: aws-study-alert-topic
+      DisplayName: AWS-Study-Alert
+
+  cfnAlertSNSSubscription:
+    Type: AWS::SNS::Subscription
+    Properties:
+      TopicArn: !Ref cfnAlertSNSTopic
+      Protocol: email
+      Endpoint: !Ref AlertEmailAddress
+
+  cfnEC2CPUUtilizationAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: aws-study-ec2-high-cpu
+      AlarmDescription: "EC2のCPU使用率が80%を超えました"
+      Namespace: AWS/EC2
+      MetricName: CPUUtilization
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 2
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      Dimensions:
+        - Name: InstanceId
+          Value:
+            Fn::ImportValue: !Sub "${ComputeStackName}-Ec2InstanceId"
+      AlarmActions:
+        - !Ref cfnAlertSNSTopic
+
+  cfnALBUnHealthyHostAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: aws-study-alb-unhealthy-hosts
+      AlarmDescription: "ALB配下の異常ホスト数が1以上になりました"
+      Namespace: AWS/ApplicationELB
+      MetricName: UnHealthyHostCount
+      Statistic: Average
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      Dimensions:
+        - Name: LoadBalancer
+          Value:
+            Fn::ImportValue: !Sub "${ComputeStackName}-AlbFullName"
+        - Name: TargetGroup
+          Value:
+            Fn::ImportValue: !Sub "${ComputeStackName}-TargetGroupFullName"
+      AlarmActions:
+        - !Ref cfnAlertSNSTopic
+
+Outputs:
+  RdsEndpoint:
+    Value: !GetAtt cfnRDS.Endpoint.Address
