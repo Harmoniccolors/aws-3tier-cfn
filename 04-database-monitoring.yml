@@ -38,6 +38,13 @@ Resources:
   cfnRDS:
     Type: AWS::RDS::DBInstance
     DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Metadata:
+      cfn-lint:
+        config:
+          ignore_checks:
+            # 検証環境の固定費（Secrets Manager月額課金）を抑えるため、意図的にNoEchoパラメータを使用
+            - W1011
     Properties:
       AllocatedStorage: 20
       AllowMajorVersionUpgrade: false
@@ -45,8 +52,8 @@ Resources:
       DBInstanceClass: db.t4g.micro
       Port: 3306
       StorageType: gp3
-      StorageEncrypted: true        # 追加：データ暗号化（コスト0円）
-      PubliclyAccessible: false     # 追加：外部公開不可を明示
+      StorageEncrypted: true
+      PubliclyAccessible: false
       BackupRetentionPeriod: 1
       MasterUsername: !Ref DBMasterUsername
       MasterUserPassword: !Ref DBMasterUserPassword
@@ -62,6 +69,7 @@ Resources:
       Tags:
         - Key: Name
           Value: aws-study-rds
+
   cfnAppLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:

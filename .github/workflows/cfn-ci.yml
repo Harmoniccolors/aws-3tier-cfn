@@ -1,0 +1,60 @@
+name: CloudFormation CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "*.yml"
+      - ".github/workflows/cfn-ci.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "*.yml"
+      - ".github/workflows/cfn-ci.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  cfn-lint:
+    name: Static Lint (cfn-lint)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install cfn-lint
+        run: pip install cfn-lint
+
+      - name: Run cfn-lint
+        run: cfn-lint 01-network.yml 02-security.yml 03-compute.yml 04-database-monitoring.yml
+
+  aws-validate:
+    name: AWS Validate Template (OIDC)
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials via OIDC
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ap-northeast-1
+          mask-aws-account-id: true
+
+      - name: Validate CloudFormation templates
+        run: |
+          for f in 01-network.yml 02-security.yml 03-compute.yml 04-database-monitoring.yml; do
+            echo "Validating $f ..."
+            aws cloudformation validate-template --template-body "file://$f" > /dev/null
+            echo "OK: $f"
+          done
