@@ -1,5 +1,10 @@
 # AWS Infrastructure Portfolio (CloudFormation / IaC)
 
+[![CloudFormation CI](https://github.com/Harmoniccolors/aws-3tier-cfn/actions/workflows/cfn-ci.yml/badge.svg)](https://github.com/Harmoniccolors/aws-3tier-cfn/actions/workflows/cfn-ci.yml)
+
+> 📘 **設計意図・実環境検証ログ（Zenn）**  
+> [CloudFormationで3層Web構成を4スタック分割した設計判断とAI出力の比較監査](https://zenn.dev/harmoniccolors/articles/c44502fe266e4e)
+
 ## 1. プロジェクト概要・目的
 AWS上の3層Webアプリケーション基盤（VPC / ALB / EC2 / RDS / S3 / CloudWatch監視）を、CloudFormation（YAML）を用いてコード化（Infrastructure as Code）したポートフォリオです。
 
@@ -11,19 +16,23 @@ AWS上の3層Webアプリケーション基盤（VPC / ALB / EC2 / RDS / S3 / Cl
 ---
 
 ## 2. システム構成・採用技術
-- **Network:** VPC (`10.0.0.0/16`), Public Subnet × 2 (`1a`, `1c`), Private Subnet × 2 (`1a`, `1c`), Internet Gateway, Public / Private 分離 Route Table
+- **Network:** VPC (`10.0.0.0/16`), Public Subnet × 2 / Private Subnet × 2（`!GetAZs` による動的AZ割り当て）, Internet Gateway, Public / Private 分離 Route Table
 - **Security:** 3層分離された Security Group（ELB → EC2:8080 → RDS:3306 の最小権限参照制御 / SSH 22番ポート完全廃止）, EC2用 SSM最小権限 IAM Role (`AmazonSSMManagedInstanceCore`)
 - **Compute & Storage:** EC2 (Amazon Linux 2023 / `t3.micro` / SSMパラメータによる最新AMI自動解決 / SSM Session Manager接続), Application Load Balancer (ALB), Target Group, S3 (ALBアクセスログ保管・30日ライフサイクル削除・パブリックアクセス完全ブロック)
-- **Database & Monitoring:** RDS for MySQL 8.0 (`db.t4g.micro` / Private Subnet配置 / ストレージ暗号化有効 / `PubliclyAccessible: false` / `DeletionPolicy: Snapshot`), CloudWatch Logs (14日保持), CloudWatch Alarms (EC2高CPU・ALB異常ホスト検知), SNS (メール通知)
-- **Tools & Workflow:** AWS CLI, CloudFormation (YAML), Git / GitHub, VS Code, Google Antigravity
+- **Database & Monitoring:** RDS for MySQL 8.0 (`db.t4g.micro` / Private Subnet配置 / ストレージ暗号化有効 / `PubliclyAccessible: false` / `DeletionPolicy: Snapshot` & `UpdateReplacePolicy: Snapshot`), CloudWatch Logs (14日保持), CloudWatch Alarms (EC2高CPU・ALB異常ホスト検知), SNS (メール通知)
+- **CI/CD:** GitHub Actions, AWS OIDC認証（長期アクセスキー廃止）, `cfn-lint`, `aws cloudformation validate-template`
+- **Tools & Workflow:** AWS CLI v2, CloudFormation (YAML), Git / GitHub, VS Code, Google Antigravity
 
 ---
 
 ## 3. ディレクトリ構成
 ```text
 aws-3tier-cfn/
+├── .github/
+│   └── workflows/
+│       └── cfn-ci.yml             # GitHub Actions (cfn-lint & OIDC validate-template)
 ├── README.md                      # プロジェクト概要・設計意図・デプロイ手順
-├── 01-network.yml                 # ネットワーク基盤 (VPC, Subnets, IGW, Public/Private RouteTable)
+├── 01-network.yml                 # ネットワーク基盤 (VPC, 動的AZ Subnets, IGW, Public/Private RouteTable)
 ├── 02-security.yml                # セキュリティ基盤 (ELB / EC2 / RDS 用 Security Groups)
 ├── 03-compute.yml                 # コンピュート・負荷分散層 (EC2, SSM IAM Role, ALB, S3 Logs)
 └── 04-database-monitoring.yml     # DB・監視層 (RDS, CloudWatch Logs, SNS, Alarms)
@@ -39,12 +48,25 @@ aws-3tier-cfn/
 | :--- | :--- | :--- |
 | **セキュリティ（最小権限）** | SSH（22番）完全廃止＋SSM Session Manager導入<br>SGの3層参照（ELB→EC2→RDS）<br>Private用RouteTable分離・RDS暗号化有効 | 踏み台サーバやキーペア管理・IP制限の運用負荷を排除。RDSは `StorageEncrypted: true` と `PubliclyAccessible: false` を明示し、静的解析や監査基準に準拠。 |
 | **コスト最適化** | `t3.micro` / `db.t4g.micro` (`gp3`) 採用<br>S3ログ30日削除・CloudWatch Logs 14日保持<br>NAT Gateway・Secrets Managerは未導入 | ログの無期限蓄積による課金を防止。検証環境での固定費を抑えるため、DB認証は `NoEcho: true` のパラメータ渡しとし、本番化時にSecrets Manager（`ManageMasterUserPassword`）へ切り替える方針。 |
-| **保守性・再現性** | ライフサイクル別の4スタック分割（各170行以内）<br>SSMパラメータによる最新AMI自動解決 | ネットワーク層（変更頻度低）とアプリ・監視層（変更頻度高）を分離し、変更時の影響範囲とレビュー負荷を最小化。AMI IDのハードコードを排除し陳腐化を防止。 |
-| **可用性・運用配慮** | ALB/SubnetのマルチAZ構成（`1a`, `1c`）<br>RDSの `DeletionPolicy: Snapshot` 設定 | 誤削除時のデータ保護を担保しつつ、EC2高CPU・ALB異常ホスト検知をCloudWatch Alarm＋SNSで自動通知する最小限の監視基盤を実装。 |
+| **保守性・再現性** | ライフサイクル別の4スタック分割（各170行以内）<br>動的AZ取得（`!GetAZs`）・SSMパラメータで最新AMI自動解決 | ネットワーク層（変更頻度低）とアプリ・監視層（変更頻度高）を分離し、変更時の影響範囲とレビュー負荷を最小化。AZ名やAMI IDのハードコードを排除し、他リージョン展開や陳腐化を防止。 |
+| **可用性・運用配慮** | ALB/SubnetのマルチAZ構成<br>RDSの `DeletionPolicy` & `UpdateReplacePolicy: Snapshot` | スタック削除時だけでなく置換を伴う更新時のデータ保護も担保。EC2高CPU・ALB異常ホスト検知をCloudWatch Alarm＋SNSで自動通知する最小限の監視基盤を実装。 |
 
 ---
 
-## 5. デプロイ・削除手順（AWS CLI）
+## 5. CI/CD（自動検証パイプライン）
+
+Pull Request および `main` ブランチへのプッシュ時（`.yml` 変更時）に、GitHub Actions（`.github/workflows/cfn-ci.yml`）で以下2つのチェックを自動実行しています。
+
+1. **Static Lint（`cfn-lint`）**
+   - テンプレートの構文・ベストプラクティス違反を静的検査。
+   - コスト0円で改善できる警告（動的AZ取得・`UpdateReplacePolicy: Snapshot`）はすべて修正し、検証環境のコスト判断で採用した `NoEcho` パラメータ（`W1011`）のみRDSリソースの `Metadata` で理由付き抑制。
+2. **AWS Validate Template（OIDC認証）**
+   - IAMユーザーの長期アクセスキーを一切使わず、**GitHub OIDC（一時認証情報）** でAWSへ認証。
+   - IAMロールの権限は `cloudformation:ValidateTemplate` のみに限定（最小権限）し、ジョブ単位での `id-token: write` 分離とログ上のアカウントIDマスク（`mask-aws-account-id: true`）を実施。
+
+---
+
+## 6. デプロイ・削除手順（AWS CLI）
 
 ### 前提条件
 - AWS CLI v2 がインストール・設定済みであること（対象リージョン：`ap-northeast-1`）
@@ -112,8 +134,9 @@ aws cloudformation wait stack-delete-complete --stack-name aws-study-network
 
 ---
 
-## 6. 今後の拡張予定（Roadmap）
-- **CI/CDの自動化:** GitHub Actions ＋ OIDC認証（長期アクセスキー廃止）による `cfn-lint` / `validate-template` の自動検証パイプライン導入
-- **通信・認証のさらなる強化:** ACM＋Route 53を用いたALBのHTTPS（443）化、および別リソース切り出し（循環参照回避）によるSecurity Group Egressの厳格化
-- **シークレット管理の本番対応:** RDSの `ManageMasterUserPassword` によるSecrets Manager統合と自動ローテーション
-- **可視化:** システム構成図（Architecture Diagram）の追加
+## 7. 今後の拡張予定（Roadmap）
+- [x] **CI/CDの自動化:** GitHub Actions ＋ OIDC認証（長期アクセスキー廃止）による `cfn-lint` / `validate-template` の自動検証パイプライン導入
+- [ ] **アカウント監査基盤の分離構築:** CloudTrail / AWS Config 等を3層アプリとはライフサイクルを分けた別スタックでコード化
+- [ ] **通信・認証のさらなる強化:** ACM＋Route 53を用いたALBのHTTPS（443）化、および別リソース切り出し（循環参照回避）によるSecurity Group Egressの厳格化
+- [ ] **シークレット管理の本番対応:** RDSの `ManageMasterUserPassword` によるSecrets Manager統合と自動ローテーション
+- [ ] **可視化・マルチIaC比較:** システム構成図（Architecture Diagram）の追加、およびTerraformによる同等構成の実装比較
