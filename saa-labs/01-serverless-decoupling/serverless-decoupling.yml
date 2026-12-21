@@ -1,0 +1,149 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: SAA Study - Decoupling Architecture (EventBridge -> SQS + DLQ -> Lambda)
+
+Parameters:
+  ForceError:
+    Type: String
+    Default: 'false'
+    AllowedValues:
+      - 'true'
+      - 'false'
+    Description: Set to 'true' to force Lambda errors and test DLQ redrive behavior
+
+Resources:
+  # 1. Dead Letter Queue (DLQ)
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-dlq"
+      MessageRetentionPeriod: 1209600 # 14 days (調査猶予を確保)
+      SqsManagedSseEnabled: true      # 無料のSQSマネージド暗号化
+
+  # 2. Main Queue (バッファ & リトライ制御)
+  MainQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AWS::StackName}-main-queue"
+      VisibilityTimeout: 60           # Lambdaタイムアウト(10s)の6倍
+      ReceiveMessageWaitTimeSeconds: 20 # ロングポーリング有効化（空リクエスト削減）
+      SqsManagedSseEnabled: true
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 3            # 3回処理失敗でDLQへ退避
+
+  # 3. EventBridgeルール（カスタムイベント駆動で放置コスト0）
+  DecouplingEventRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub "${AWS::StackName}-rule"
+      Description: Route custom test events to SQS MainQueue
+      State: ENABLED
+      EventPattern:
+        source:
+          - custom.decoupling.test
+      Targets:
+        - Id: MainQueueTarget
+          Arn: !GetAtt MainQueue.Arn
+
+  # 4. SQSキューポリシー（特定のEventBridgeルールからのみ送信許可）
+  MainQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues:
+        - !Ref MainQueue
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEventBridgeSendMessage
+            Effect: Allow
+            Principal:
+              Service: events.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt MainQueue.Arn
+            Condition:
+              ArnEquals:
+                aws:SourceArn: !GetAtt DecouplingEventRule.Arn
+
+  # 5. CloudWatch Logs（保持期間7日で課金防止）
+  WorkerLambdaLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-worker"
+      RetentionInDays: 7
+
+  # 6. Lambda実行ロール（リソースARNを絞った最小権限）
+  WorkerLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AWS::StackName}-worker-role"
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: LeastPrivilegeSQSAndLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: AllowSQSConsume
+                Effect: Allow
+                Action:
+                  - sqs:ReceiveMessage
+                  - sqs:DeleteMessage
+                  - sqs:GetQueueAttributes
+                Resource: !GetAtt MainQueue.Arn
+              - Sid: AllowWriteLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub "${WorkerLambdaLogGroup.Arn}:*"
+
+  # 7. Worker Lambda (Python / ARM64)
+  WorkerLambdaFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: WorkerLambdaLogGroup
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-worker"
+      Runtime: python3.12
+      Architectures:
+        - arm64
+      Handler: index.lambda_handler
+      Role: !GetAtt WorkerLambdaRole.Arn
+      Timeout: 10
+      MemorySize: 128
+      Environment:
+        Variables:
+          FORCE_ERROR: !Ref ForceError
+      Code:
+        ZipFile: |
+          import json
+          import os
+
+          def lambda_handler(event, context):
+              force_error = os.environ.get("FORCE_ERROR", "false").lower() == "true"
+              for record in event.get("Records", []):
+                  body = record.get("body", "")
+                  print(f"Received messageId={record.get('messageId')}, body={body}")
+                  if force_error:
+                      raise RuntimeError("Intentional error triggered for DLQ verification")
+              return {"statusCode": 200, "body": json.dumps("Processed successfully")}
+
+  # 8. SQS -> Lambda イベントソースマッピング
+  WorkerEventSourceMapping:
+    Type: AWS::Lambda::EventSourceMapping
+    Properties:
+      EventSourceArn: !GetAtt MainQueue.Arn
+      FunctionName: !Ref WorkerLambdaFunction
+      BatchSize: 1
+
+Outputs:
+  MainQueueUrl:
+    Value: !Ref MainQueue
+  DeadLetterQueueUrl:
+    Value: !Ref DeadLetterQueue
+  LambdaFunctionName:
+    Value: !Ref WorkerLambdaFunction
