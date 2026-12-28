@@ -2,3 +2,10 @@
 *.pem
 *.key
 .env
+
+# cfn_log.py local files
+logs/
+tmp/
+
+# Python virtual env
+.venv/
