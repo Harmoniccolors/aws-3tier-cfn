@@ -140,3 +140,26 @@ aws cloudformation wait stack-delete-complete --stack-name aws-study-network
 - [ ] **通信・認証のさらなる強化:** ACM＋Route 53を用いたALBのHTTPS（443）化、および別リソース切り出し（循環参照回避）によるSecurity Group Egressの厳格化
 - [ ] **シークレット管理の本番対応:** RDSの `ManageMasterUserPassword` によるSecrets Manager統合と自動ローテーション
 - [ ] **可視化・マルチIaC比較:** システム構成図（Architecture Diagram）の追加、およびTerraformによる同等構成の実装比較
+
+## トラブルシューティング補助CLI (`tools/cfn_log.py`)
+
+CloudFormation のエラーから連鎖ノイズを除外し、真因の抽出（簡易日本語ヒント付き）と「失敗 → 解決」の所要時間・メモをローカルへ記録する検証用CLIです。
+
+* **必要なIAM権限（Read-Only・最小権限）:** `cloudformation:DescribeStacks` / `cloudformation:DescribeStackEvents`
+* **ローカル出力・除外対象:** `logs/`・`tmp/`・`.venv/` は `.gitignore` 済み（12桁AWSアカウントIDは自動マスク）
+
+### セットアップ・実行例
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install boto3
+
+# 失敗時（真因抽出・記録）と解決時（所要時間・メモ記録）で同じコマンドを使用
+.venv/bin/python tools/cfn_log.py -s <対象スタック名>
+.venv/bin/python tools/cfn_log.py -s <対象スタック名> -m "修正内容の1行メモ"
+```
+
+### 関連解説記事（Zenn）
+
+* 設計・コード・実ログ検証: [CloudFormationの失敗→解決を追う最小CLIを作った](https://zenn.dev/harmoniccolors/articles/5fe5ca103ad6f0)
+* ツール導入不要の逆引き集: [VS Code・SSH・CFn 逆引きエラー英単語集](https://zenn.dev/harmoniccolors/articles/ec1a6a596050db)
